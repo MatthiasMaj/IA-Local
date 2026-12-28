@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -51,7 +52,7 @@ NUM_CTX = 4096
 NUM_PREDICT = 550  # réponses claires, digestes et rapides
 MAX_WEB_CHARS = 6_000
 MAX_ATTACH_CHARS = 6_000
-MAX_MEMORY_CHARS = 1_200
+MAX_MEMORY_CHARS = 2_000
 MAX_IMAGE_DIM = 1280
 MAX_TOOL_ROUNDS = 4
 
@@ -199,6 +200,9 @@ def _load_memory() -> str:
 
 def _save_memory(text: str) -> None:
     MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if MEMORY_PATH.exists() and MEMORY_PATH.stat().st_size > 0:
+        bak = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".bak")
+        shutil.copy2(MEMORY_PATH, bak)
     clean = (text or "").strip()[:MAX_MEMORY_CHARS]
     MEMORY_PATH.write_text(clean + ("\n" if clean else ""), encoding="utf-8")
 
@@ -545,7 +549,8 @@ class JuniorSummarizeWorker(QThread):
             self.done_sig.emit("", "Aucun échange à résumer pour l'instant.")
             return
         prompt = (
-            "Mets à jour ce petit mémo Markdown en français (max 6 puces très courtes, sous 900 caractères). "
+            "Mets à jour ce petit mémo Markdown en français (max 10 puces très courtes, sous 1600 caractères). "
+            "Si une section `## FIXE` existe dans le mémo actuel, RECOPIE-LA À L'IDENTIQUE sans rien effacer. "
             "Retiens UNIQUEMENT les sujets préférés, thèmes d'apprentissage ou projets créatifs. "
             "INTERDICTION ABSOLUE d'écrire un nom complet, prénom/nom, adresse, téléphone, école, mot de passe ou contenu sensible. "
             "Réponds UNIQUEMENT avec les puces Markdown.\n\n"
@@ -629,6 +634,13 @@ class JuniorMemoryDialog(QDialog):
         clr_btn = QPushButton("Effacer")
         clr_btn.clicked.connect(lambda: self.editor.setPlainText(""))
         row.addWidget(clr_btn)
+
+        bak_path = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".bak")
+        self.restore_btn = QPushButton("Restaurer")
+        self.restore_btn.setEnabled(bak_path.exists())
+        self.restore_btn.setToolTip("Revenir à la sauvegarde précédente (.bak)")
+        self.restore_btn.clicked.connect(lambda: self._restore_bak(bak_path))
+        row.addWidget(self.restore_btn)
         row.addStretch()
 
         save_btn = QPushButton("Enregistrer")
@@ -651,6 +663,11 @@ class JuniorMemoryDialog(QDialog):
             return
         self.editor.setPlainText(summary)
         self.status_lbl.setText("Résumé prêt ! Vérifie puis clique sur Enregistrer.")
+
+    def _restore_bak(self, bak_path: Path) -> None:
+        if bak_path.exists():
+            self.editor.setPlainText(bak_path.read_text(encoding="utf-8", errors="replace").strip())
+            self.status_lbl.setText("Sauvegarde précédente chargée — clique sur Enregistrer pour valider.")
 
     def _save(self) -> None:
         txt = self.editor.toPlainText().strip()[:MAX_MEMORY_CHARS]
