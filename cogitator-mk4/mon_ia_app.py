@@ -28,6 +28,7 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QIcon,
     QKeySequence,
     QLinearGradient,
     QPainter,
@@ -1578,6 +1579,9 @@ class MainWindow(QMainWindow):
         self._status_text = "ACTIF"
 
         self.setWindowTitle(f"++ COGITATOR MK-IV // {model.upper()} ++")
+        icon_path = ASSETS_DIR / "cogitator_icon.png"
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(1120, 680)
         self._apply_stylesheet()
 
@@ -2436,6 +2440,9 @@ def main() -> None:
     ALLOWED_DIR = allowed
 
     app = QApplication(sys.argv)
+    icon_path = ASSETS_DIR / "cogitator_icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
     win = MainWindow(model=chosen_model, num_ctx=args.ctx, think=not args.no_think)
     if args.fullscreen:
         win.showFullScreen()
