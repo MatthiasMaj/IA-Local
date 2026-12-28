@@ -83,6 +83,7 @@ OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434").rstrip("/"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", f"{OLLAMA_BASE}/api/chat")
 MAX_FILE_CHARS = 12_000
 MAX_WEB_CHARS = 8_000
+MAX_MEMORY_CHARS = 2_000
 MAX_TOOL_ROUNDS = 6
 
 ALLOWED_DIR: Path = Path.home() / "Documents"
@@ -130,6 +131,37 @@ def _save_model_prompt(model: str, text: str) -> Path:
     path = _prompt_file_for_model(model)
     path.write_text(text.strip() + "\n", encoding="utf-8")
     return path
+
+
+def _memory_file_for_model(model: str) -> Path:
+    PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "_", model.strip())
+    return PROMPTS_DIR / f"contexte_{safe}.md"
+
+
+def _load_model_memory(model: str) -> tuple[str, Path]:
+    path = _memory_file_for_model(model)
+    if not path.exists():
+        return "", path
+    return path.read_text(encoding="utf-8", errors="replace").strip(), path
+
+
+def _save_model_memory(model: str, text: str) -> Path:
+    path = _memory_file_for_model(model)
+    clean = text.strip()
+    if len(clean) > MAX_MEMORY_CHARS:
+        clean = clean[:MAX_MEMORY_CHARS].rstrip()
+    path.write_text(clean + ("\n" if clean else ""), encoding="utf-8")
+    return path
+
+
+def _compose_system_prompt(base_prompt: str, memory_text: str) -> str:
+    mem = (memory_text or "").strip()
+    if not mem:
+        return base_prompt
+    if len(mem) > MAX_MEMORY_CHARS:
+        mem = mem[:MAX_MEMORY_CHARS].rstrip() + "\n[...]"
+    return f"{base_prompt}\n\n## CONTEXTE PERSISTANT (.md)\n{mem}"
 
 
 # ===========================================================================
@@ -1175,6 +1207,177 @@ class AuspexPanelWidget(QWidget):
         painter.end()
 
 
+class SummarizeWorker(QThread):
+    """Condense la conversation en puces Markdown compactes pour contexte_<modele>.md."""
+
+    done_sig = pyqtSignal(str, str)  # (summary_md, error_msg)
+
+    def __init__(self, model: str, existing_mem: str, messages: list[dict], num_ctx: int) -> None:
+        super().__init__()
+        self.model = model
+        self.existing_mem = existing_mem
+        self.messages = messages
+        self.num_ctx = num_ctx
+
+    def run(self) -> None:
+        convo_lines: list[str] = []
+        for m in self.messages[-16:]:
+            role = m.get("role", "")
+            if role not in ("user", "assistant"):
+                continue
+            txt = (m.get("content") or "").strip()
+            if not txt:
+                continue
+            label = "Utilisateur" if role == "user" else "IA"
+            convo_lines.append(f"{label}: {txt[:700]}")
+        if not convo_lines:
+            self.done_sig.emit("", "Aucun échange à résumer pour l'instant.")
+            return
+
+        transcript = "\n".join(convo_lines)[-4500:]
+        instr = (
+            "Mets à jour ce fichier Markdown de mémoire persistante (max 12 puces très courtes, "
+            "en français, sous 1500 caractères au total). Garde uniquement les faits durables "
+            "(préférences, projets, personnages, lieux, décisions, avancement). "
+            "Supprime le superflu. Réponds UNIQUEMENT avec le Markdown final.\n\n"
+            f"### Mémoire actuelle :\n{self.existing_mem or '(vide)'}\n\n"
+            f"### Derniers échanges :\n{transcript}"
+        )
+        payload: dict = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": instr}],
+            "stream": False,
+            "options": {"num_ctx": self.num_ctx, "num_predict": 450, "temperature": 0.2},
+        }
+        if "thinking" in _get_model_capabilities(self.model):
+            payload["think"] = False
+        try:
+            resp = requests.post(OLLAMA_URL, json=payload, timeout=180)
+            resp.raise_for_status()
+            summary = (resp.json().get("message", {}).get("content") or "").strip()
+            if not summary:
+                self.done_sig.emit("", "Réponse vide du modèle.")
+                return
+            self.done_sig.emit(summary[:MAX_MEMORY_CHARS], "")
+        except Exception as exc:
+            self.done_sig.emit("", str(exc))
+
+
+class MemoryEditorDialog(QDialog):
+    """Éditeur du fichier Markdown de mémoire persistante du modèle actif."""
+
+    def __init__(self, model: str, messages: list[dict], num_ctx: int, parent=None) -> None:
+        super().__init__(parent)
+        self.model = model
+        self.messages = messages
+        self.num_ctx = num_ctx
+        self.memory_text, self.memory_path = _load_model_memory(model)
+        self.sum_worker: SummarizeWorker | None = None
+
+        self.setWindowTitle(f"MÉMOIRE .MD // {model.upper()}")
+        self.resize(680, 460)
+        self.setStyleSheet(
+            f"""
+            QDialog {{
+                background: #0b110d;
+                color: {THEME['text']};
+                font-family: "{THEME['font_mono']}";
+                border: 2px solid {THEME['brass']};
+            }}
+            QLabel {{ color: {THEME['text_bright']}; font-family: "{THEME['font_mono']}"; }}
+            QPlainTextEdit {{
+                background: #050c07;
+                color: {THEME['text_bright']};
+                border: 1px solid #2b6b3f;
+                border-radius: 3px;
+                padding: 8px;
+                font-family: "{THEME['font_mono']}";
+                font-size: 11px;
+            }}
+            QPushButton {{
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #3a3f35, stop:1 #1b1f19);
+                color: #dfd4b8;
+                border: 2px solid #75623d;
+                border-radius: 4px;
+                padding: 6px 12px;
+                font-family: "{THEME['font_mono']}";
+                font-size: 11px;
+                font-weight: bold;
+            }}
+            QPushButton:hover {{ border-color: {THEME['brass_bright']}; color: #fff3d1; }}
+            QPushButton:disabled {{ opacity: 0.5; }}
+            """
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+
+        hdr = QLabel(f"++ MÉMOIRE PERSISTANTE (.md) : {model} ++")
+        hdr.setStyleSheet(f"color: {THEME['text_bright']}; font-weight: bold; font-size: 12px;")
+        layout.addWidget(hdr)
+
+        path_lbl = QLabel(f"Fichier : {self.memory_path}  (limite : {MAX_MEMORY_CHARS} car. pour rester rapide)")
+        path_lbl.setStyleSheet(f"color: {THEME['muted']}; font-size: 10px;")
+        layout.addWidget(path_lbl)
+
+        self.editor = QPlainTextEdit()
+        self.editor.setPlaceholderText("- Préférences, personnages, lieux, résumé de projet...\n- Garde ça court (10-15 puces max) !")
+        self.editor.setPlainText(self.memory_text)
+        layout.addWidget(self.editor, 1)
+
+        self.status_lbl = QLabel("")
+        self.status_lbl.setStyleSheet(f"color: {THEME['tool']}; font-size: 10px;")
+        layout.addWidget(self.status_lbl)
+
+        btns = QHBoxLayout()
+        self.condense_btn = QPushButton("CONDENSER LA SESSION")
+        self.condense_btn.clicked.connect(self._condense)
+        btns.addWidget(self.condense_btn)
+
+        clear_btn = QPushButton("EFFACER")
+        clear_btn.clicked.connect(lambda: self.editor.setPlainText(""))
+        btns.addWidget(clear_btn)
+
+        btns.addStretch()
+
+        cancel_btn = QPushButton("ANNULER")
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(cancel_btn)
+
+        save_btn = QPushButton("ENREGISTRER")
+        save_btn.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            "stop:0 #203c28, stop:1 #112217); color: #8cf5a8; border: 2px solid #3f8a55; }"
+        )
+        save_btn.clicked.connect(self._save)
+        btns.addWidget(save_btn)
+        layout.addLayout(btns)
+
+    def _condense(self) -> None:
+        self.condense_btn.setEnabled(False)
+        self.status_lbl.setText("Condensation en cours via le modèle actif…")
+        self.sum_worker = SummarizeWorker(
+            self.model, self.editor.toPlainText().strip(), self.messages, self.num_ctx
+        )
+        self.sum_worker.done_sig.connect(self._on_condensed)
+        self.sum_worker.start()
+
+    def _on_condensed(self, summary: str, err: str) -> None:
+        self.condense_btn.setEnabled(True)
+        if err:
+            self.status_lbl.setText(f"Erreur : {err}")
+            return
+        self.editor.setPlainText(summary)
+        self.status_lbl.setText("Résumé prêt ! Vérifie puis clique sur ENREGISTRER.")
+
+    def _save(self) -> None:
+        self.memory_text = self.editor.toPlainText().strip()[:MAX_MEMORY_CHARS]
+        _save_model_memory(self.model, self.memory_text)
+        self.accept()
+
+
 class PromptEditorDialog(QDialog):
     """Éditeur intégré du fichier de comportement (system prompt) du modèle actif."""
 
@@ -1343,7 +1546,10 @@ class MainWindow(QMainWindow):
         self.num_ctx = num_ctx
         self.think = think
         self.system_prompt, _ = _load_model_prompt(model)
-        self.messages: list[dict] = [{"role": "system", "content": self.system_prompt}]
+        self.memory_text, _ = _load_model_memory(model)
+        self.messages: list[dict] = [
+            {"role": "system", "content": _compose_system_prompt(self.system_prompt, self.memory_text)}
+        ]
         self.worker: OllamaWorker | None = None
         self._last_save_path: Path | None = None
         self._last_pos = self.pos()
@@ -1435,6 +1641,11 @@ class MainWindow(QMainWindow):
         self.prompt_btn.setToolTip("Ouvrir et modifier le fichier de comportement du modèle actif")
         self.prompt_btn.clicked.connect(self._edit_prompt)
         t_layout.addWidget(self.prompt_btn)
+
+        self.memory_btn = QPushButton("MÉMOIRE")
+        self.memory_btn.setToolTip("Ouvrir ou condenser le fichier contexte .md du modèle actif")
+        self.memory_btn.clicked.connect(self._edit_memory)
+        t_layout.addWidget(self.memory_btn)
 
         self.reset_btn = QPushButton("PURGER")
         self.reset_btn.clicked.connect(self._reset_chat)
@@ -1820,17 +2031,20 @@ class MainWindow(QMainWindow):
             self.think_btn.setEnabled(False)
         self._update_think_style()
 
-        # Charge le fichier de comportement propre à ce modèle
+        # Charge le fichier de comportement + mémoire .md propre à ce modèle
         self.system_prompt, prompt_path = _load_model_prompt(new_model)
+        self.memory_text, mem_path = _load_model_memory(new_model)
+        composed = _compose_system_prompt(self.system_prompt, self.memory_text)
         if self.messages and self.messages[0].get("role") == "system":
-            self.messages[0]["content"] = self.system_prompt
+            self.messages[0]["content"] = composed
         else:
-            self.messages.insert(0, {"role": "system", "content": self.system_prompt})
+            self.messages.insert(0, {"role": "system", "content": composed})
 
         mode_txt = "outils + thinking" if ("tools" in caps and "thinking" in caps) else "texte pur (sans outils ni thinking)"
+        mem_info = f" | Mémoire : {len(self.memory_text)} car." if self.memory_text else ""
         self._append_styled(
             f"\n[SYSTÈME] Déchargement de '{old_model}' → modèle actif : '{new_model}'.\n"
-            f"[SYSTÈME] Mode : {mode_txt} | Comportement : {prompt_path.name}\n",
+            f"[SYSTÈME] Mode : {mode_txt} | Comportement : {prompt_path.name}{mem_info}\n",
             THEME["tool"],
         )
 
@@ -2050,20 +2264,38 @@ class MainWindow(QMainWindow):
         dlg = PromptEditorDialog(self.model, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.system_prompt = dlg.prompt_text
+            composed = _compose_system_prompt(self.system_prompt, self.memory_text)
             if self.messages and self.messages[0].get("role") == "system":
-                self.messages[0]["content"] = self.system_prompt
+                self.messages[0]["content"] = composed
             else:
-                self.messages.insert(0, {"role": "system", "content": self.system_prompt})
+                self.messages.insert(0, {"role": "system", "content": composed})
             self._update_ctx_gauge()
             self._append_styled(
                 f"\n[SYSTÈME] Comportement mis à jour pour '{self.model}' ({dlg.prompt_path.name}).\n",
                 THEME["tool"],
             )
 
+    def _edit_memory(self) -> None:
+        dlg = MemoryEditorDialog(self.model, self.messages, self.num_ctx, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.memory_text = dlg.memory_text
+            composed = _compose_system_prompt(self.system_prompt, self.memory_text)
+            if self.messages and self.messages[0].get("role") == "system":
+                self.messages[0]["content"] = composed
+            else:
+                self.messages.insert(0, {"role": "system", "content": composed})
+            self._update_ctx_gauge()
+            info = f"{len(self.memory_text)} car." if self.memory_text else "vide"
+            self._append_styled(
+                f"\n[SYSTÈME] Mémoire .md mise à jour ({dlg.memory_path.name} — {info}).\n",
+                THEME["tool"],
+            )
+
     def _reset_chat(self) -> None:
         if self.worker and self.worker.isRunning():
             return
-        self.messages = [{"role": "system", "content": self.system_prompt}]
+        composed = _compose_system_prompt(self.system_prompt, self.memory_text)
+        self.messages = [{"role": "system", "content": composed}]
         self.output.clear()
         self._autoscroll = True
         self._print_boot_sequence()
