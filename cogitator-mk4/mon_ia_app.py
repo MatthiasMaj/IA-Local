@@ -23,7 +23,7 @@ import urllib.parse
 from pathlib import Path
 
 import requests
-from PyQt6.QtCore import QPointF, QRect, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QRect, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -32,6 +32,7 @@ from PyQt6.QtGui import (
     QKeySequence,
     QLinearGradient,
     QPainter,
+    QPalette,
     QPen,
     QPixmap,
     QRadialGradient,
@@ -595,11 +596,14 @@ class BrassFrameWidget(QWidget):
         self.src_by = 51
         self.dst_bx = 40
         self.dst_by = 34
+        self._bg_cache: QPixmap | None = None
+        self._bg_cache_size: tuple[int, int] = (0, 0)
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
+    def _build_bg_cache(self, w: int, h: int) -> QPixmap:
+        pix = QPixmap(w, h)
+        pix.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pix)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        w, h = self.width(), self.height()
 
         # Fond intérieur CRT sombre (avec léger vignettage)
         grad = QRadialGradient(w * 0.5, h * 0.5, max(w, h) * 0.65)
@@ -626,6 +630,17 @@ class BrassFrameWidget(QWidget):
             painter.drawPixmap(QRect(0, dby, dbx, h - 2 * dby), self.frame_pix, QRect(0, sby, sbx, ph - 2 * sby))
             painter.drawPixmap(QRect(w - dbx, dby, dbx, h - 2 * dby), self.frame_pix, QRect(pw - sbx, sby, sbx, ph - 2 * sby))
 
+        painter.end()
+        self._bg_cache_size = (w, h)
+        self._bg_cache = pix
+        return pix
+
+    def paintEvent(self, event) -> None:
+        w, h = self.width(), self.height()
+        if self._bg_cache is None or self._bg_cache_size != (w, h):
+            self._build_bg_cache(w, h)
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._bg_cache)
         painter.end()
 
 
@@ -715,12 +730,41 @@ class PuritySealWidget(QWidget):
 
         self.seal_pix = QPixmap(str(ASSETS_DIR / "seal.png"))
         self.ribbon_pix = QPixmap(str(ASSETS_DIR / "ribbon.png"))
+        self._seal_size = 56
+        self._seal_scaled = (
+            self.seal_pix.scaled(
+                self._seal_size,
+                self._seal_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            if not self.seal_pix.isNull()
+            else QPixmap()
+        )
+        self._ribbon_left_scaled = self._prepare_ribbon(23, 100, tint_dark=0.04)
+        self._ribbon_right_scaled = self._prepare_ribbon(20, 84, tint_dark=0.14)
 
         self.angle1 = 0.05
         self.vel1 = 0.0
         self.angle2 = -0.07
         self.vel2 = 0.0
         self.time = 0.0
+
+    def _prepare_ribbon(self, target_w: int, target_h: int, tint_dark: float = 0.0) -> QPixmap:
+        if self.ribbon_pix.isNull():
+            return QPixmap()
+        scaled = self.ribbon_pix.scaled(
+            target_w,
+            target_h,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        if tint_dark > 0:
+            p = QPainter(scaled)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+            p.fillRect(0, 0, scaled.width(), scaled.height(), QColor(20, 14, 8, int(255 * tint_dark)))
+            p.end()
+        return scaled
 
     def apply_impulse(self, force: float) -> None:
         clamped = max(-0.35, min(0.35, force))
@@ -745,9 +789,9 @@ class PuritySealWidget(QWidget):
         super().mousePressEvent(event)
 
     def _draw_ribbon_pix(
-        self, painter: QPainter, ox: float, oy: float, target_w: int, target_h: int, angle: float, tint_dark: float = 0.0
+        self, painter: QPainter, ox: float, oy: float, target_w: int, target_h: int, angle: float, scaled: QPixmap
     ) -> None:
-        if self.ribbon_pix.isNull():
+        if scaled.isNull():
             return
         painter.save()
         painter.translate(ox, oy)
@@ -757,21 +801,7 @@ class PuritySealWidget(QWidget):
         painter.setBrush(QColor(0, 0, 0, 80))
         painter.drawRect(int(-target_w / 2 + 2), 4, target_w, target_h - 4)
 
-        scaled = self.ribbon_pix.scaled(
-            target_w,
-            target_h,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
         painter.drawPixmap(int(-scaled.width() / 2), 0, scaled)
-        if tint_dark > 0:
-            painter.fillRect(
-                int(-scaled.width() / 2),
-                0,
-                scaled.width(),
-                scaled.height(),
-                QColor(20, 14, 8, int(255 * tint_dark)),
-            )
         painter.restore()
 
     def paintEvent(self, event) -> None:
@@ -780,25 +810,19 @@ class PuritySealWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
         cx, cy = 62.0, 29.0
-        self._draw_ribbon_pix(painter, cx - 9, cy + 12, 23, 100, self.angle1, tint_dark=0.04)
-        self._draw_ribbon_pix(painter, cx + 10, cy + 12, 20, 84, self.angle2, tint_dark=0.14)
+        self._draw_ribbon_pix(painter, cx - 9, cy + 12, 23, 100, self.angle1, self._ribbon_left_scaled)
+        self._draw_ribbon_pix(painter, cx + 10, cy + 12, 20, 84, self.angle2, self._ribbon_right_scaled)
 
-        seal_size = 56
-        if not self.seal_pix.isNull():
+        seal_size = self._seal_size
+        if not self._seal_scaled.isNull():
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(0, 0, 0, 115))
             painter.drawEllipse(QPointF(cx + 2, cy + 3), seal_size * 0.45, seal_size * 0.45)
 
-            scaled = self.seal_pix.scaled(
-                seal_size,
-                seal_size,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
             painter.drawPixmap(
-                int(cx - scaled.width() / 2),
-                int(cy - scaled.height() / 2),
-                scaled,
+                int(cx - self._seal_scaled.width() / 2),
+                int(cy - self._seal_scaled.height() / 2),
+                self._seal_scaled,
             )
         painter.end()
 
@@ -819,6 +843,43 @@ class CRTTerminal(QTextEdit):
         self._glitch_y = -1
         self._glitch_frames = 0
         self._noise_pts: list[tuple[int, int, int, int]] = []
+        self._overlay_size: tuple[int, int] = (0, 0)
+        self._overlay_even: QPixmap | None = None
+        self._overlay_odd: QPixmap | None = None
+
+    def _build_overlays(self, w: int, h: int) -> None:
+        for field in (0, 1):
+            pix = QPixmap(w, h)
+            pix.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pix)
+
+            # 1. Entrelacement (trame paire/impaire alternée)
+            p.setPen(QColor(0, 0, 0, 38))
+            for y in range(field, h, 2):
+                p.drawLine(0, y, w, y)
+
+            # 2. Scanlines structurelles plus marquées
+            p.setPen(QColor(0, 0, 0, 22))
+            for y in range(0, h, 4):
+                p.drawLine(0, y, w, y)
+
+            # 3. Vignettage de tube bombé + léger reflet de vitre en haut à gauche
+            vig = QRadialGradient(w * 0.5, h * 0.5, max(w, h) * 0.70)
+            vig.setColorAt(0.62, QColor(0, 0, 0, 0))
+            vig.setColorAt(1.0, QColor(0, 0, 0, 125))
+            p.fillRect(0, 0, w, h, QBrush(vig))
+
+            glare = QRadialGradient(w * 0.14, h * 0.08, max(w, h) * 0.35)
+            glare.setColorAt(0.0, QColor(180, 255, 200, 12))
+            glare.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.fillRect(0, 0, w, h, QBrush(glare))
+
+            p.end()
+            if field == 0:
+                self._overlay_even = pix
+            else:
+                self._overlay_odd = pix
+        self._overlay_size = (w, h)
 
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -827,15 +888,16 @@ class CRTTerminal(QTextEdit):
         self._ticks += 1
         h = max(1, self.viewport().height())
         w = max(1, self.viewport().width())
-        self._sweep_y = (self._sweep_y + 3) % h
-        self._hum_y = (self._hum_y + 1) % h
+        step = 3 if self._busy else 6
+        self._sweep_y = (self._sweep_y + step) % h
+        self._hum_y = (self._hum_y + (1 if self._busy else 2)) % h
         # Alternance trame paire / impaire (entrelacement)
         if self._ticks % 2 == 0:
             self._field ^= 1
 
         # Grains de phosphore / neige légère (régénérés tous les 2 ticks)
         if self._ticks % 2 == 0:
-            count = 28 if self._busy else 10
+            count = 24 if self._busy else 8
             self._noise_pts = [
                 (
                     random.randint(0, w - 1),
@@ -859,58 +921,47 @@ class CRTTerminal(QTextEdit):
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
-        painter = QPainter(self.viewport())
         w, h = self.viewport().width(), self.viewport().height()
+        if w <= 0 or h <= 0:
+            return
+        if self._overlay_even is None or self._overlay_size != (w, h):
+            self._build_overlays(w, h)
 
-        # 1. Entrelacement (trame paire/impaire alternée)
-        painter.setPen(QColor(0, 0, 0, 38))
-        for y in range(self._field, h, 2):
-            painter.drawLine(0, y, w, y)
+        painter = QPainter(self.viewport())
 
-        # 2. Scanlines structurelles plus marquées
-        painter.setPen(QColor(0, 0, 0, 22))
-        for y in range(0, h, 4):
-            painter.drawLine(0, y, w, y)
-
-        # 3. Bande de synchronisation (rolling hum bar 50 Hz)
+        # Bande de synchronisation (rolling hum bar 50 Hz)
         hum = QLinearGradient(0, self._hum_y - 45, 0, self._hum_y + 45)
         hum.setColorAt(0.0, QColor(0, 0, 0, 0))
         hum.setColorAt(0.5, QColor(92, 232, 132, 14 if self._busy else 8))
         hum.setColorAt(1.0, QColor(0, 0, 0, 0))
         painter.fillRect(0, self._hum_y - 45, w, 90, hum)
 
-        # 4. Faisceau de balayage lent
+        # Faisceau de balayage lent
         beam = QLinearGradient(0, self._sweep_y - 24, 0, self._sweep_y + 6)
         beam.setColorAt(0.0, QColor(92, 232, 132, 0))
         beam.setColorAt(0.75, QColor(92, 232, 132, 18))
         beam.setColorAt(1.0, QColor(92, 232, 132, 0))
         painter.fillRect(0, self._sweep_y - 24, w, 30, beam)
 
-        # 5. Neige / grains de phosphore rares
+        # Neige / grains de phosphore rares
         for nx, ny, nw, alpha in self._noise_pts:
             painter.fillRect(nx, ny, nw, 1, QColor(140, 245, 168, alpha))
 
-        # 6. Micro-artefact de ligne horizontale (glitch de vieille relique)
+        # Micro-artefact de ligne horizontale (glitch de vieille relique)
         if self._glitch_frames > 0 and self._glitch_y >= 0:
             col = QColor(245, 158, 11, 26) if self._busy else QColor(140, 245, 168, 26)
             painter.fillRect(0, self._glitch_y, w, 2, col)
             painter.fillRect(0, self._glitch_y + 4, w, 1, QColor(0, 0, 0, 80))
 
-        # 7. Micro-scintillement global (flicker subtil)
+        # Micro-scintillement global (flicker subtil)
         flicker_a = random.randint(0, 9 if self._busy else 5)
         if flicker_a > 0:
             painter.fillRect(0, 0, w, h, QColor(0, 0, 0, flicker_a))
 
-        # 8. Vignettage de tube bombé + léger reflet de vitre en haut à gauche
-        vig = QRadialGradient(w * 0.5, h * 0.5, max(w, h) * 0.70)
-        vig.setColorAt(0.62, QColor(0, 0, 0, 0))
-        vig.setColorAt(1.0, QColor(0, 0, 0, 125))
-        painter.fillRect(0, 0, w, h, QBrush(vig))
-
-        glare = QRadialGradient(w * 0.14, h * 0.08, max(w, h) * 0.35)
-        glare.setColorAt(0.0, QColor(180, 255, 200, 12))
-        glare.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.fillRect(0, 0, w, h, QBrush(glare))
+        # Calque pré-calculé : entrelacement + scanlines + vignettage + reflet
+        overlay = self._overlay_even if self._field == 0 else self._overlay_odd
+        if overlay is not None:
+            painter.drawPixmap(0, 0, overlay)
         painter.end()
 
 
@@ -1214,6 +1265,7 @@ class AuspexPanelWidget(QWidget):
 class SummarizeWorker(QThread):
     """Condense la conversation en puces Markdown compactes pour contexte_<modele>.md."""
 
+    progress_sig = pyqtSignal(str)
     done_sig = pyqtSignal(str, str)  # (summary_md, error_msg)
 
     def __init__(self, model: str, existing_mem: str, messages: list[dict], num_ctx: int) -> None:
@@ -1225,7 +1277,7 @@ class SummarizeWorker(QThread):
 
     def run(self) -> None:
         convo_lines: list[str] = []
-        for m in self.messages[-16:]:
+        for m in self.messages[-10:]:
             role = m.get("role", "")
             if role not in ("user", "assistant"):
                 continue
@@ -1233,32 +1285,47 @@ class SummarizeWorker(QThread):
             if not txt:
                 continue
             label = "Utilisateur" if role == "user" else "IA"
-            convo_lines.append(f"{label}: {txt[:700]}")
+            convo_lines.append(f"{label}: {txt[:450]}")
         if not convo_lines:
             self.done_sig.emit("", "Aucun échange à résumer pour l'instant.")
             return
 
-        transcript = "\n".join(convo_lines)[-4500:]
+        transcript = "\n".join(convo_lines)[-2800:]
+        mem_in = (self.existing_mem or "")[:2000]
         instr = (
-            "Mets à jour ce fichier Markdown de mémoire persistante (en français, sous 3500 caractères). "
+            "Mets à jour ce fichier Markdown de mémoire persistante (en français, puces courtes, sous 2000 caractères). "
             "Si une section `## FIXE` est présente dans la mémoire actuelle, RECOPIE-LA À L'IDENTIQUE sans rien effacer. "
             "Mets à jour uniquement les faits durables (préférences, projets, personnages, lieux, décisions, avancement) "
-            "dans `## EN COURS` (puces concises). Réponds UNIQUEMENT avec le Markdown final.\n\n"
-            f"### Mémoire actuelle :\n{self.existing_mem or '(vide)'}\n\n"
+            "dans `## EN COURS`. Réponds UNIQUEMENT avec le Markdown final.\n\n"
+            f"### Mémoire actuelle :\n{mem_in or '(vide)'}\n\n"
             f"### Derniers échanges :\n{transcript}"
         )
         payload: dict = {
             "model": self.model,
             "messages": [{"role": "user", "content": instr}],
-            "stream": False,
-            "options": {"num_ctx": self.num_ctx, "num_predict": 450, "temperature": 0.2},
+            "stream": True,
+            "options": {"num_ctx": min(self.num_ctx, 4096), "num_predict": 450, "temperature": 0.2},
         }
         if "thinking" in _get_model_capabilities(self.model):
             payload["think"] = False
         try:
-            resp = requests.post(OLLAMA_URL, json=payload, timeout=180)
-            resp.raise_for_status()
-            summary = (resp.json().get("message", {}).get("content") or "").strip()
+            parts: list[str] = []
+            with requests.post(OLLAMA_URL, json=payload, stream=True, timeout=(10, 600)) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines(decode_unicode=True):
+                    if not line:
+                        continue
+                    chunk = json.loads(line)
+                    tok = chunk.get("message", {}).get("content", "")
+                    if tok:
+                        parts.append(tok)
+                        if len(parts) % 8 == 0:
+                            self.progress_sig.emit(
+                                f"Condensation en cours… ({sum(len(x) for x in parts)} car.)"
+                            )
+                    if chunk.get("done"):
+                        break
+            summary = "".join(parts).strip()
             if not summary:
                 self.done_sig.emit("", "Réponse vide du modèle.")
                 return
@@ -1372,6 +1439,7 @@ class MemoryEditorDialog(QDialog):
         self.sum_worker = SummarizeWorker(
             self.model, self.editor.toPlainText().strip(), self.messages, self.num_ctx
         )
+        self.sum_worker.progress_sig.connect(self.status_lbl.setText)
         self.sum_worker.done_sig.connect(self._on_condensed)
         self.sum_worker.start()
 
@@ -1620,9 +1688,10 @@ class MainWindow(QMainWindow):
 
         self.status_lbl = QLabel("● ESPRIT-MACHINE : ACTIF")
         self.status_lbl.setStyleSheet(
-            f"color: {THEME['text']}; font-family: {THEME['font_mono']}; "
+            f"font-family: {THEME['font_mono']}; "
             f"font-weight: bold; font-size: 12px; letter-spacing: 0.8px;"
         )
+        self._set_led_color(THEME["text"])
         header.addWidget(self.status_lbl)
 
         # Espace pour le sceau de pureté
@@ -1821,11 +1890,12 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("F11"), self).activated.connect(self._toggle_fullscreen)
         QShortcut(QKeySequence("Escape"), self).activated.connect(self._exit_fullscreen)
 
-        # Timer animation fluide (~30 FPS)
+        # Timer animation adaptatif (~12.5 FPS au repos, ~30 FPS actif)
         self._anim_ticks = 0
+        self._anim_interval_ms = 80
         self.anim_timer = QTimer(self)
         self.anim_timer.timeout.connect(self._tick_animations)
-        self.anim_timer.start(33)
+        self.anim_timer.start(self._anim_interval_ms)
 
         # Timer télémétrie réelle Auspex (toutes les 2 s)
         self.auspex_timer = QTimer(self)
@@ -2214,25 +2284,48 @@ class MainWindow(QMainWindow):
     def _on_seal_clicked(self) -> None:
         self._toggle_fullscreen()
 
+    def _set_led_color(self, hex_color: str) -> None:
+        pal = self.status_lbl.palette()
+        pal.setColor(QPalette.ColorRole.WindowText, QColor(hex_color))
+        self.status_lbl.setPalette(pal)
+
+    def _sync_anim_rate(self) -> None:
+        target = 33 if self._busy else 80
+        if target != self._anim_interval_ms:
+            self._anim_interval_ms = target
+            if self.anim_timer.isActive():
+                self.anim_timer.setInterval(target)
+
     def _tick_animations(self) -> None:
         self._anim_ticks += 1
-        self.seal.step_physics(0.033)
+        dt = self._anim_interval_ms / 1000.0
+        self.seal.step_physics(dt)
         self.output.advance_sweep()
 
-        if self._anim_ticks % (5 if self._busy else 14) == 0:
+        if self._anim_ticks % (5 if self._busy else 6) == 0:
             self._led_on = not self._led_on
             if self._busy:
                 dot_col = THEME["tool"] if self._led_on else "#6b4408"
-                self.status_lbl.setStyleSheet(
-                    f"color: {dot_col}; font-family: {THEME['font_mono']}; "
-                    f"font-weight: bold; font-size: 12px; letter-spacing: 0.8px;"
-                )
             else:
                 dot_col = THEME["text"] if self._led_on else "#256139"
-                self.status_lbl.setStyleSheet(
-                    f"color: {dot_col}; font-family: {THEME['font_mono']}; "
-                    f"font-weight: bold; font-size: 12px; letter-spacing: 0.8px;"
-                )
+            self._set_led_color(dot_col)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isMinimized():
+                self.anim_timer.stop()
+            elif not self.anim_timer.isActive():
+                self.anim_timer.start(self._anim_interval_ms)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.anim_timer.stop()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.isMinimized() and not self.anim_timer.isActive():
+            self.anim_timer.start(self._anim_interval_ms)
 
     def moveEvent(self, event) -> None:
         super().moveEvent(event)
@@ -2251,6 +2344,7 @@ class MainWindow(QMainWindow):
         self.status_lbl.setText(f"● ESPRIT-MACHINE : {text}")
         self._busy = text != "ACTIF"
         self.output.set_busy(self._busy)
+        self._sync_anim_rate()
 
     def _on_scroll_changed(self, value: int) -> None:
         self._autoscroll = value >= (self._sb.maximum() - 16)
