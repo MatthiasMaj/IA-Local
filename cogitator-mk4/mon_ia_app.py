@@ -83,7 +83,7 @@ OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434").rstrip("/"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", f"{OLLAMA_BASE}/api/chat")
 MAX_FILE_CHARS = 12_000
 MAX_WEB_CHARS = 8_000
-MAX_MEMORY_CHARS = 2_000
+MAX_MEMORY_CHARS = 4_000
 MAX_TOOL_ROUNDS = 6
 
 ALLOWED_DIR: Path = Path.home() / "Documents"
@@ -148,6 +148,9 @@ def _load_model_memory(model: str) -> tuple[str, Path]:
 
 def _save_model_memory(model: str, text: str) -> Path:
     path = _memory_file_for_model(model)
+    if path.exists() and path.stat().st_size > 0:
+        bak = path.with_suffix(path.suffix + ".bak")
+        shutil.copy2(path, bak)
     clean = text.strip()
     if len(clean) > MAX_MEMORY_CHARS:
         clean = clean[:MAX_MEMORY_CHARS].rstrip()
@@ -1236,10 +1239,10 @@ class SummarizeWorker(QThread):
 
         transcript = "\n".join(convo_lines)[-4500:]
         instr = (
-            "Mets à jour ce fichier Markdown de mémoire persistante (max 12 puces très courtes, "
-            "en français, sous 1500 caractères au total). Garde uniquement les faits durables "
-            "(préférences, projets, personnages, lieux, décisions, avancement). "
-            "Supprime le superflu. Réponds UNIQUEMENT avec le Markdown final.\n\n"
+            "Mets à jour ce fichier Markdown de mémoire persistante (en français, sous 3500 caractères). "
+            "Si une section `## FIXE` est présente dans la mémoire actuelle, RECOPIE-LA À L'IDENTIQUE sans rien effacer. "
+            "Mets à jour uniquement les faits durables (préférences, projets, personnages, lieux, décisions, avancement) "
+            "dans `## EN COURS` (puces concises). Réponds UNIQUEMENT avec le Markdown final.\n\n"
             f"### Mémoire actuelle :\n{self.existing_mem or '(vide)'}\n\n"
             f"### Derniers échanges :\n{transcript}"
         )
@@ -1340,6 +1343,13 @@ class MemoryEditorDialog(QDialog):
         clear_btn.clicked.connect(lambda: self.editor.setPlainText(""))
         btns.addWidget(clear_btn)
 
+        bak_path = self.memory_path.with_suffix(self.memory_path.suffix + ".bak")
+        self.restore_btn = QPushButton("RESTAURER .BAK")
+        self.restore_btn.setEnabled(bak_path.exists())
+        self.restore_btn.setToolTip("Revenir à la version précédente sauvegardée automatiquement")
+        self.restore_btn.clicked.connect(lambda: self._restore_bak(bak_path))
+        btns.addWidget(self.restore_btn)
+
         btns.addStretch()
 
         cancel_btn = QPushButton("ANNULER")
@@ -1371,6 +1381,11 @@ class MemoryEditorDialog(QDialog):
             return
         self.editor.setPlainText(summary)
         self.status_lbl.setText("Résumé prêt ! Vérifie puis clique sur ENREGISTRER.")
+
+    def _restore_bak(self, bak_path: Path) -> None:
+        if bak_path.exists():
+            self.editor.setPlainText(bak_path.read_text(encoding="utf-8", errors="replace").strip())
+            self.status_lbl.setText("Sauvegarde précédente chargée — clique sur ENREGISTRER pour confirmer.")
 
     def _save(self) -> None:
         self.memory_text = self.editor.toPlainText().strip()[:MAX_MEMORY_CHARS]
@@ -1461,6 +1476,11 @@ class PromptEditorDialog(QDialog):
         btns.addWidget(save_btn)
 
         layout.addLayout(btns)
+
+    def _restore_bak(self, bak_path: Path) -> None:
+        if bak_path.exists():
+            self.editor.setPlainText(bak_path.read_text(encoding="utf-8", errors="replace").strip())
+            self.status_lbl.setText("Sauvegarde précédente chargée — clique sur ENREGISTRER pour confirmer.")
 
     def _save(self) -> None:
         self.prompt_text = self.editor.toPlainText().strip()
