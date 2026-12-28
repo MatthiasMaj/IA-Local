@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IA Junior — L'aide aux devoirs locale et sécurisée (CP → 3e)</title>
+  <meta name="description" content="IA Junior est un assistant éducatif gratuit, open-source et 100 % local pour les enfants et collégiens du CP à la 3e. Aucune donnée ne quitte votre ordinateur." />
+  <link rel="icon" type="image/png" href="assets/ia_junior_icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- En-tête -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand">
+        <img src="assets/ia_junior_icon.png" alt="Logo IA Junior" class="brand-icon" />
+        <span>IA Junior</span>
+      </a>
+      <nav class="nav-links" aria-label="Navigation principale">
+        <a href="#pourquoi">Pourquoi ?</a>
+        <a href="#telecharger">Télécharger</a>
+        <a href="#installation">Installation</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-content">
+          <div class="badge">100 % local · Gratuit · Open-source</div>
+          <h1>Une IA d'aide aux devoirs <span>pensée pour les enfants</span>, sans quitter votre ordinateur.</h1>
+          <p class="hero-subtitle">
+            IA Junior accompagne les élèves du <strong>CP à la 3e</strong> en guidant pas à pas au lieu de donner la réponse toute faite. Zéro publicité, zéro abonnement, zéro donnée envoyée dans le cloud.
+          </p>
+          <div class="hero-actions">
+            <a href="#telecharger" class="btn btn-primary">Télécharger gratuitement</a>
+            <a href="#installation" class="btn btn-secondary">Voir le guide d'installation</a>
+          </div>
+          <p class="hero-note">Modèle dédié « For Kidz » (français) · Compatible Windows, macOS &amp; Linux</p>
+        </div>
+        <div class="hero-card" aria-label="Aperçu de conversation IA Junior">
+          <div class="chat-header">
+            <span class="dot"></span>
+            <span>IA Junior · Hors ligne</span>
+          </div>
+          <div class="chat-body">
+            <div class="msg msg-user">C'est combien 7 + 8 ? Donne-moi juste la réponse.</div>
+            <div class="msg msg-bot">On va trouver ensemble ! Tu sais déjà combien font 7 + 7 ?</div>
+            <div class="msg msg-user">Oui, 14 !</div>
+            <div class="msg msg-bot">Super ! Et comme 8, c'est 1 de plus que 7, combien ça fait si tu ajoutes 1 à 14 ?</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 piliers de confiance -->
+    <section id="pourquoi" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Pourquoi les parents choisissent IA Junior</h2>
+          <p>Conçu dès le départ pour la sécurité et l'apprentissage, pas un simple chatbot adulte bridé.</p>
+        </div>
+        <div class="cards-grid">
+          <article class="feature-card">
+            <div class="icon-circle">🔒</div>
+            <h3>Confidentialité totale</h3>
+            <p>Tout fonctionne sur votre ordinateur, même sans Internet. Les questions et les devoirs de votre enfant ne partent sur aucun serveur distant.</p>
+          </article>
+          <article class="feature-card">
+            <div class="icon-circle">🧭</div>
+            <h3>Pédagogie qui fait réfléchir</h3>
+            <p>Méthode socratique : l'IA découpe le problème, propose un indice et encourage l'essai au lieu de mâcher le travail.</p>
+          </article>
+          <article class="feature-card">
+            <div class="icon-circle">🎒</div>
+            <h3>Du CP à la 3e en français</h3>
+            <p>Le ton s'adapte à l'âge : simple et concret en primaire, clair et respectueux au collège (sans être infantilisant).</p>
+          </article>
+          <article class="feature-card">
+            <div class="icon-circle">👨‍👩‍👧</div>
+            <h3>Cadre parental transparent</h3>
+            <p>Comportement sûr intégré directement au modèle, filtres de sécurité complémentaires et journal local consultable par les parents.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Téléchargement -->
+    <section id="telecharger" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Télécharger IA Junior</h2>
+          <p>Choisissez votre système. Les liens pointeront vers les exécutables officiels dès la publication du dépôt GitHub.</p>
+        </div>
+        <div class="download-grid">
+          <article class="download-card">
+            <div class="os-title">Windows</div>
+            <p class="os-meta">Windows 10 / 11 (64 bits) · <code>IA-Junior-Setup.exe</code></p>
+            <!-- TODO: remplacer href par le lien GitHub Releases Windows -->
+            <a href="#installation" class="btn btn-primary btn-full" aria-disabled="true">Télécharger pour Windows</a>
+            <span class="release-tag">Lien bientôt actif (Release v1.0)</span>
+          </article>
+
+          <article class="download-card">
+            <div class="os-title">macOS</div>
+            <p class="os-meta">Apple Silicon (M1–M6) · <code>IA-Junior.dmg</code></p>
+            <!-- TODO: remplacer href par le lien GitHub Releases macOS -->
+            <a href="#installation" class="btn btn-primary btn-full" aria-disabled="true">Télécharger pour macOS</a>
+            <span class="release-tag">Lien bientôt actif (Release v1.0)</span>
+          </article>
+
+          <article class="download-card">
+            <div class="os-title">Linux</div>
+            <p class="os-meta">Ubuntu / Debian / Fedora · <code>IA-Junior.AppImage</code></p>
+            <!-- TODO: remplacer href par le lien GitHub Releases Linux -->
+            <a href="#installation" class="btn btn-secondary btn-full" aria-disabled="true">Télécharger pour Linux</a>
+            <span class="release-tag">Lien bientôt actif (Release v1.0)</span>
+          </article>
+        </div>
+
+        <div class="requirements">
+          <div class="req-box">
+            <h3>Configuration légère (recommandée)</h3>
+            <ul>
+              <li><strong>8 Go de RAM</strong> minimum (fonctionne sur processeur seul, sans carte graphique dédiée)</li>
+              <li><strong>~6 Go d'espace libre</strong> sur le disque</li>
+              <li>Modèle inclus : <code>ia-junior-kidz-q4_k_m.gguf</code> (~3,2 Go)</li>
+            </ul>
+          </div>
+          <div class="req-box">
+            <h3>Configuration confort</h3>
+            <ul>
+              <li><strong>16 Go de RAM</strong> ou plus (ou Mac Apple Silicon)</li>
+              <li>Réponses très rapides et possibilité d'activer des options supplémentaires (analyse de photos d'exercices, fiches locales)</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Guide d'installation -->
+    <section id="installation" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Installation en 3 étapes simples</h2>
+          <p>Aucune connaissance technique requise.</p>
+        </div>
+        <ol class="steps-grid">
+          <li class="step-card">
+            <span class="step-num">1</span>
+            <h3>Téléchargez l'installateur</h3>
+            <p>Cliquez sur le bouton correspondant à votre ordinateur (Windows, macOS ou Linux) ci-dessus et ouvrez le fichier téléchargé.</p>
+          </li>
+          <li class="step-card">
+            <span class="step-num">2</span>
+            <h3>Premier lancement guidé</h3>
+            <p>L'application télécharge automatiquement le modèle local « For Kidz » (~3,2 Go) une seule fois depuis Hugging Face, avec une barre de progression.</p>
+          </li>
+          <li class="step-card">
+            <span class="step-num">3</span>
+            <h3>C'est prêt (même hors ligne !)</h3>
+            <p>Une fois le modèle installé, IA Junior fonctionne directement sur votre ordinateur sans avoir besoin d'une connexion Internet.</p>
+          </li>
+        </ol>
+
+        <div class="notice-box">
+          <strong>À propos de l'alerte de sécurité au premier lancement :</strong>
+          <p>
+            Comme IA Junior est un projet indépendant et gratuit sans certificat de signature payant, votre ordinateur peut afficher un message « éditeur inconnu ».
+          </p>
+          <ul>
+            <li><strong>Windows (SmartScreen)</strong> : cliquez sur <em>Informations complémentaires</em> → <em>Exécuter quand même</em>.</li>
+            <li><strong>macOS (Gatekeeper)</strong> : clic droit sur l'application → <em>Ouvrir</em> → confirmez <em>Ouvrir</em>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="section section-alt">
+      <div class="container faq-wrap">
+        <div class="section-head">
+          <h2>Questions fréquentes</h2>
+        </div>
+
+        <details class="faq-item">
+          <summary>Les conversations de mon enfant sont-elles envoyées sur Internet ?</summary>
+          <p>Non. Une fois le modèle téléchargé, tout tourne localement sur votre machine. Aucun compte, aucune publicité et aucune collecte de données.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Est-ce que l'IA risque de faire les devoirs à sa place ?</summary>
+          <p>IA Junior est entraîné spécifiquement pour la pédagogie socratique : il explique, découpe l'exercice et pose des questions d'indice pour aider l'élève à comprendre par lui-même.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>L'IA peut-elle se tromper ?</summary>
+          <p>Oui, comme tout modèle de langage (et surtout les petits modèles locaux), elle peut parfois faire une erreur de date ou de calcul. Il est toujours recommandé de vérifier les résultats importants avec le cours ou un adulte.</p>
+        </details>
+
+        <details class="faq-item">
+          <summary>Est-ce vraiment gratuit ?</summary>
+          <p>Oui, entièrement gratuit et open-source. Le code sera disponible sur GitHub et les poids du modèle sur Hugging Face (licence Apache 2.0).</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <!-- Pied de page -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p><strong>IA Junior</strong> — Projet éducatif open-source · Licence Apache 2.0</p>
+      <div class="footer-links">
+        <a href="https://github.com/MatthiasMaj/IA-Local" target="_blank" rel="noopener">GitHub</a>
+        <!-- TODO: remplacer href par la vraie URL Hugging Face -->
+        <a href="#top">Hugging Face (bientôt)</a>
+        <a href="#installation">Guide</a>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>
