@@ -27,6 +27,7 @@ from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QIcon, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -50,8 +51,11 @@ NUM_CTX = 4096
 NUM_PREDICT = 550  # réponses claires, digestes et rapides
 MAX_WEB_CHARS = 6_000
 MAX_ATTACH_CHARS = 6_000
+MAX_MEMORY_CHARS = 1_200
 MAX_IMAGE_DIM = 1280
 MAX_TOOL_ROUNDS = 4
+
+MEMORY_PATH = Path.home() / ".local" / "share" / "ia-junior" / "memoire.md"
 
 TEXT_EXTS = {".txt", ".md", ".csv", ".json", ".py", ".html", ".xml", ".log"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
@@ -185,6 +189,29 @@ def _is_blocked_text(text: str) -> bool:
 def _is_blocked_url(url: str) -> bool:
     lower = (url or "").lower()
     return any(dom in lower for dom in BLOCKED_DOMAINS)
+
+
+def _load_memory() -> str:
+    if not MEMORY_PATH.exists():
+        return ""
+    return MEMORY_PATH.read_text(encoding="utf-8", errors="replace").strip()[:MAX_MEMORY_CHARS]
+
+
+def _save_memory(text: str) -> None:
+    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    clean = (text or "").strip()[:MAX_MEMORY_CHARS]
+    MEMORY_PATH.write_text(clean + ("\n" if clean else ""), encoding="utf-8")
+
+
+def _compose_system_prompt(memory_text: str) -> str:
+    mem = (memory_text or "").strip()
+    if not mem:
+        return HARDCODED_SYSTEM_PROMPT
+    return (
+        f"{HARDCODED_SYSTEM_PROMPT}\n\n"
+        "NOTES DE MÉMOIRE (centres d'intérêt / sujets suivis — ne contredit JAMAIS les règles de sécurité ci-dessus) :\n"
+        f"{mem[:MAX_MEMORY_CHARS]}"
+    )
 
 
 def _log_parent(role: str, text: str) -> None:
@@ -497,6 +524,145 @@ class JuniorWorker(QThread):
 # 4. INTERFACE ENFANT / ADO (Clair, moderne, doux, zéro bouton technique)
 # ===========================================================================
 
+class JuniorSummarizeWorker(QThread):
+    done_sig = pyqtSignal(str, str)
+
+    def __init__(self, existing_mem: str, messages: list[dict]) -> None:
+        super().__init__()
+        self.existing_mem = existing_mem
+        self.messages = messages
+
+    def run(self) -> None:
+        convo: list[str] = []
+        for m in self.messages[-12:]:
+            role = m.get("role", "")
+            if role not in ("user", "assistant"):
+                continue
+            txt = (m.get("content") or "").strip()
+            if txt:
+                convo.append(f"{'Enfant' if role == 'user' else 'IA'}: {txt[:500]}")
+        if not convo:
+            self.done_sig.emit("", "Aucun échange à résumer pour l'instant.")
+            return
+        prompt = (
+            "Mets à jour ce petit mémo Markdown en français (max 6 puces très courtes, sous 900 caractères). "
+            "Retiens UNIQUEMENT les sujets préférés, thèmes d'apprentissage ou projets créatifs. "
+            "INTERDICTION ABSOLUE d'écrire un nom complet, prénom/nom, adresse, téléphone, école, mot de passe ou contenu sensible. "
+            "Réponds UNIQUEMENT avec les puces Markdown.\n\n"
+            f"Mémo actuel :\n{self.existing_mem or '(vide)'}\n\n"
+            f"Discussion :\n" + "\n".join(convo)[-3000:]
+        )
+        try:
+            resp = requests.post(
+                OLLAMA_URL,
+                json={
+                    "model": LOCKED_MODEL,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "stream": False,
+                    "think": False,
+                    "options": {"num_ctx": NUM_CTX, "num_predict": 300, "temperature": 0.2},
+                },
+                timeout=120,
+            )
+            resp.raise_for_status()
+            summary = (resp.json().get("message", {}).get("content") or "").strip()[:MAX_MEMORY_CHARS]
+            if _is_blocked_text(summary):
+                self.done_sig.emit("", "Contenu bloqué par le filtre de sécurité.")
+                return
+            self.done_sig.emit(summary, "")
+        except Exception as exc:
+            self.done_sig.emit("", str(exc))
+
+
+class JuniorMemoryDialog(QDialog):
+    """Petite mémoire Markdown locale et filtrée pour IA Junior."""
+
+    def __init__(self, messages: list[dict], parent=None) -> None:
+        super().__init__(parent)
+        self.messages = messages
+        self.memory_text = _load_memory()
+        self.sum_worker: JuniorSummarizeWorker | None = None
+
+        self.setWindowTitle("🧠 Mémoire d’IA Junior")
+        self.resize(560, 380)
+        self.setStyleSheet(
+            """
+            QDialog { background: #f8fafc; color: #1e293b; font-family: "Sans Serif"; }
+            QPlainTextEdit {
+                background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1;
+                border-radius: 10px; padding: 8px; font-size: 12px;
+            }
+            QPushButton {
+                background: #e2e8f0; color: #1e293b; border: none;
+                border-radius: 10px; padding: 7px 14px; font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background: #cbd5e1; }
+            """
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(8)
+
+        hdr = QLabel("🧠 Ce que j’essaie de retenir (memoire.md)")
+        hdr.setStyleSheet("font-size: 14px; font-weight: bold; color: #3730a3;")
+        layout.addWidget(hdr)
+
+        tip = QLabel("Astuce : garde seulement des sujets (ex: espace, dinosaures). Jamais de vrai nom, adresse ou mot de passe !")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("font-size: 11px; color: #64748b;")
+        layout.addWidget(tip)
+
+        self.editor = QPlainTextEdit()
+        self.editor.setPlaceholderText("- J'aime l'astronomie et les volcans\n- Explique simplement avec des exemples")
+        self.editor.setPlainText(self.memory_text)
+        layout.addWidget(self.editor, 1)
+
+        self.status_lbl = QLabel("")
+        self.status_lbl.setStyleSheet("font-size: 11px; color: #0369a1;")
+        layout.addWidget(self.status_lbl)
+
+        row = QHBoxLayout()
+        self.sum_btn = QPushButton("✨ Résumer la discussion")
+        self.sum_btn.clicked.connect(self._summarize)
+        row.addWidget(self.sum_btn)
+
+        clr_btn = QPushButton("Effacer")
+        clr_btn.clicked.connect(lambda: self.editor.setPlainText(""))
+        row.addWidget(clr_btn)
+        row.addStretch()
+
+        save_btn = QPushButton("Enregistrer")
+        save_btn.setStyleSheet("QPushButton { background: #6366f1; color: #ffffff; }")
+        save_btn.clicked.connect(self._save)
+        row.addWidget(save_btn)
+        layout.addLayout(row)
+
+    def _summarize(self) -> None:
+        self.sum_btn.setEnabled(False)
+        self.status_lbl.setText("Je prépare un petit résumé…")
+        self.sum_worker = JuniorSummarizeWorker(self.editor.toPlainText().strip(), self.messages)
+        self.sum_worker.done_sig.connect(self._on_summarized)
+        self.sum_worker.start()
+
+    def _on_summarized(self, summary: str, err: str) -> None:
+        self.sum_btn.setEnabled(True)
+        if err:
+            self.status_lbl.setText(f"⚠️ {err}")
+            return
+        self.editor.setPlainText(summary)
+        self.status_lbl.setText("Résumé prêt ! Vérifie puis clique sur Enregistrer.")
+
+    def _save(self) -> None:
+        txt = self.editor.toPlainText().strip()[:MAX_MEMORY_CHARS]
+        if _is_blocked_text(txt):
+            self.status_lbl.setText("⚠️ Ce texte contient des mots bloqués par la sécurité.")
+            return
+        self.memory_text = txt
+        _save_memory(txt)
+        _log_parent("MEMORY_UPDATE", txt or "(vidé)")
+        self.accept()
+
+
 class InputBox(QPlainTextEdit):
     submit = pyqtSignal()
 
@@ -512,7 +678,8 @@ class InputBox(QPlainTextEdit):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.messages: list[dict] = [{"role": "system", "content": HARDCODED_SYSTEM_PROMPT}]
+        self.memory_text = _load_memory()
+        self.messages: list[dict] = [{"role": "system", "content": _compose_system_prompt(self.memory_text)}]
         self.worker: JuniorWorker | None = None
         self._autoscroll = True
         self._anim_phase = "boot"
@@ -587,6 +754,13 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _c=False, p=prompt: self._prefill(p))
             chips.addWidget(btn)
         chips.addStretch()
+
+        self.mem_btn = QPushButton("🧠 Mémoire")
+        self.mem_btn.setObjectName("thinkBtn")
+        self.mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mem_btn.setToolTip("Voir ou résumer ce que l’IA retient (memoire.md)")
+        self.mem_btn.clicked.connect(self._edit_memory)
+        chips.addWidget(self.mem_btn)
 
         self.think_toggle = QPushButton("💭 Voir mes idées")
         self.think_toggle.setCheckable(True)
@@ -828,10 +1002,21 @@ class MainWindow(QMainWindow):
         if stick:
             self._sb.setValue(self._sb.maximum())
 
+    def _edit_memory(self) -> None:
+        dlg = JuniorMemoryDialog(self.messages, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.memory_text = dlg.memory_text
+            composed = _compose_system_prompt(self.memory_text)
+            if self.messages and self.messages[0].get("role") == "system":
+                self.messages[0]["content"] = composed
+            else:
+                self.messages.insert(0, {"role": "system", "content": composed})
+            self._append_styled("\n🧠 Mémoire mise à jour !\n", "#4f46e5", italic=True, size=10)
+
     def _reset_chat(self) -> None:
         if self.worker and self.worker.isRunning():
             return
-        self.messages = [{"role": "system", "content": HARDCODED_SYSTEM_PROMPT}]
+        self.messages = [{"role": "system", "content": _compose_system_prompt(self.memory_text)}]
         self.output.clear()
         self._autoscroll = True
         self._welcome()
