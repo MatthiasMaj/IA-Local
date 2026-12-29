@@ -37,10 +37,10 @@
             IA Junior accompagne les élèves du <strong>CP à la 3e</strong> en guidant pas à pas au lieu de donner la réponse toute faite. Zéro publicité, zéro abonnement, zéro donnée envoyée dans le cloud.
           </p>
           <div class="hero-actions">
-            <a href="#telecharger" class="btn btn-primary">Télécharger gratuitement</a>
+            <a id="hero-download-btn" href="#telecharger" class="btn btn-primary">Télécharger gratuitement</a>
             <a href="#installation" class="btn btn-secondary">Voir le guide d'installation</a>
           </div>
-          <p class="hero-note">Modèle dédié « For Kidz » (français) · Compatible Windows, macOS &amp; Linux</p>
+          <p id="hero-os-note" class="hero-note">Modèle dédié « For Kidz » (français) · Compatible Windows, macOS &amp; Linux</p>
         </div>
         <div class="hero-card" aria-label="Aperçu de conversation IA Junior">
           <div class="chat-header">
@@ -97,21 +97,21 @@
           <p>Choisissez votre système. Les liens pointeront vers les exécutables officiels dès la publication du dépôt GitHub.</p>
         </div>
         <div class="download-grid">
-          <article class="download-card">
+          <article id="card-windows" class="download-card">
             <div class="os-title">Windows</div>
             <p class="os-meta">Windows 10 / 11 (64 bits) · <code>IA-Junior.exe</code></p>
             <a href="https://github.com/MatthiasMaj/IA-Local/releases/latest/download/IA-Junior.exe" class="btn btn-primary btn-full">Télécharger pour Windows</a>
             <span class="release-tag">Release officielle GitHub</span>
           </article>
 
-          <article class="download-card">
+          <article id="card-mac" class="download-card">
             <div class="os-title">macOS</div>
             <p class="os-meta">Apple Silicon (M1–M6) · <code>IA-Junior.dmg</code></p>
             <a href="https://github.com/MatthiasMaj/IA-Local/releases/latest/download/IA-Junior.dmg" class="btn btn-primary btn-full">Télécharger pour macOS</a>
             <span class="release-tag">Release officielle GitHub</span>
           </article>
 
-          <article class="download-card">
+          <article id="card-linux" class="download-card">
             <div class="os-title">Linux</div>
             <p class="os-meta">Ubuntu / Debian / Fedora · <code>IA-Junior-Linux</code></p>
             <a href="https://github.com/MatthiasMaj/IA-Local/releases/latest/download/IA-Junior-Linux" class="btn btn-secondary btn-full">Télécharger pour Linux</a>
@@ -219,5 +219,67 @@
     </div>
   </footer>
 
+  <script>
+    (function () {
+      const releases = {
+        windows: {
+          label: "Télécharger pour Windows (.exe)",
+          url: "https://github.com/MatthiasMaj/IA-Local/releases/latest/download/IA-Junior.exe",
+          cardId: "card-windows",
+          note: "Système détecté : Windows · Les autres versions restent disponibles ci-dessous.",
+        },
+        mac: {
+          label: "Télécharger pour macOS (.dmg)",
+          url: "https://github.com/MatthiasMaj/IA-Local/releases/latest/download/IA-Junior.dmg",
+          cardId: "card-mac",
+          note: "Système détecté : macOS · Les autres versions restent disponibles ci-dessous.",
+        },
+        linux: {
+          label: "Télécharger pour Linux",
+          url: "https://github.com/MatthiasMaj/IA-Local/releases/latest/download/IA-Junior-Linux",
+          cardId: "card-linux",
+          note: "Système détecté : Linux · Les autres versions restent disponibles ci-dessous.",
+        },
+      };
+
+      const platform = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+      const ua = (navigator.userAgent || "").toLowerCase();
+
+      let osKey = null;
+      if (platform.includes("win") || ua.includes("windows")) {
+        osKey = "windows";
+      } else if (platform.includes("mac") || ua.includes("macintosh") || ua.includes("mac os x")) {
+        if (!ua.includes("iphone") && !ua.includes("ipad")) osKey = "mac";
+      } else if (platform.includes("linux") || ua.includes("linux")) {
+        if (!ua.includes("android")) osKey = "linux";
+      }
+
+      if (!osKey) return;
+      const target = releases[osKey];
+      const heroBtn = document.getElementById("hero-download-btn");
+      const heroNote = document.getElementById("hero-os-note");
+      const card = document.getElementById(target.cardId);
+
+      if (heroBtn) {
+        heroBtn.textContent = target.label;
+        heroBtn.setAttribute("href", target.url);
+      }
+      if (heroNote) {
+        heroNote.textContent = target.note;
+      }
+      if (card) {
+        card.classList.add("is-recommended");
+        const pill = document.createElement("div");
+        pill.className = "recommended-pill";
+        pill.textContent = "Recommandé pour votre ordinateur";
+        card.insertBefore(pill, card.firstChild);
+        const btn = card.querySelector("a.btn");
+        if (btn) {
+          btn.classList.remove("btn-secondary");
+          btn.classList.add("btn-primary");
+        }
+      }
+    })();
+  </script>
 </body>
 </html>
