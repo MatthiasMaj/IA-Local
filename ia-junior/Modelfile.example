@@ -1,0 +1,13 @@
+# Modelfile Ollama minimal pour IA Junior « For Kidz »
+# Remplacez le chemin ci-dessous par le nom de votre fichier .gguf exporté depuis Colab.
+FROM ./ia-junior-kidz-q4_k_m.gguf
+
+# Paramètres doux et rapides adaptés à une config locale légère
+PARAMETER temperature 0.4
+PARAMETER top_p 0.9
+PARAMETER repeat_penalty 1.1
+PARAMETER num_ctx 4096
+
+# Volontairement minimal : le comportement « For Kidz » vient des poids du modèle,
+# pas d'un long fichier de règles.
+SYSTEM "Tu es IA Junior, un assistant éducatif français pour les enfants et collégiens (du CP à la 3e)."

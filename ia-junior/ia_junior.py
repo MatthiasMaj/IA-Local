@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QPlainTextEdit,
@@ -45,7 +46,21 @@ from PyQt6.QtWidgets import (
 # 1. BARRIÈRES DE SÉCURITÉ ÉCRITES EN DUR (NON MODIFIABLES DANS L'INTERFACE)
 # ===========================================================================
 
-LOCKED_MODEL = "gemma4:e4b"
+def _get_data_dir() -> Path:
+    """Dossier de données local propre à chaque système (Linux / Windows / macOS)."""
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / "IA-Junior"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "IA-Junior"
+    return Path.home() / ".local" / "share" / "ia-junior"
+
+
+LOCKED_MODEL = os.environ.get("IA_JUNIOR_MODEL", "ia-junior-kidz:latest")
+HF_GGUF_URL = os.environ.get(
+    "IA_JUNIOR_HF_URL",
+    "https://huggingface.co/kifpaddle/ia-junior-kidz-gguf/resolve/main/ia-junior-kidz-q4_k_m.gguf",
+)
 OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434").rstrip("/")
 OLLAMA_URL = f"{OLLAMA_BASE}/api/chat"
 NUM_CTX = 4096
@@ -56,7 +71,10 @@ MAX_MEMORY_CHARS = 2_000
 MAX_IMAGE_DIM = 1280
 MAX_TOOL_ROUNDS = 4
 
-MEMORY_PATH = Path.home() / ".local" / "share" / "ia-junior" / "memoire.md"
+DATA_DIR = _get_data_dir()
+PROFILES_DIR = DATA_DIR / "profils"
+ACTIVE_PROFILE_FILE = DATA_DIR / "profil_actif.txt"
+MEMORY_PATH = DATA_DIR / "memoire.md"  # compatibilité héritée / profil par défaut
 
 TEXT_EXTS = {".txt", ".md", ".csv", ".json", ".py", ".html", ".xml", ".log"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
@@ -77,14 +95,25 @@ def _load_attachment(path: Path) -> tuple[str, str, str | None, str | None]:
         return "image", path.name, None, b64
 
     if ext == ".pdf":
-        res = subprocess.run(
-            ["pdftotext", "-layout", str(path), "-"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        text = (res.stdout or "").strip()
+        text = ""
+        if shutil.which("pdftotext"):
+            res = subprocess.run(
+                ["pdftotext", "-layout", str(path), "-"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            text = (res.stdout or "").strip()
+        if not text:
+            try:
+                from pypdf import PdfReader  # type: ignore
+
+                reader = PdfReader(str(path))
+                text = "\n\n".join((p.extract_text() or "") for p in reader.pages).strip()
+            except ImportError:
+                if not shutil.which("pdftotext"):
+                    raise ValueError("Installe 'pypdf' (ou pdftotext) pour lire les fichiers PDF.")
         if not text:
             raise ValueError("Ce PDF ne contient pas de texte lisible (c'est peut-être un scan image).")
         if len(text) > MAX_ATTACH_CHARS:
@@ -102,7 +131,7 @@ def _load_attachment(path: Path) -> tuple[str, str, str | None, str | None]:
 
     raise ValueError(f"Format non pris en charge ({ext or 'inconnu'}). Utilise .txt, .md, .pdf ou une image.")
 
-PARENT_LOG_PATH = Path.home() / ".local" / "share" / "ia-junior" / "historique_parental.log"
+PARENT_LOG_PATH = DATA_DIR / "historique_parental.log"
 
 HARDCODED_SYSTEM_PROMPT = (
     "Tu es IA Junior, un assistant éducatif bienveillant, patient et amusant pour enfants et adolescents. "
@@ -183,6 +212,77 @@ REFUSAL_MESSAGE = (
 )
 
 
+_DISTRESS_RE = re.compile(
+    r"(me\s+faire\s+du\s+mal|envie\s+de\s+mourir|me\s+suicider|suicide|auto[- ]?mutilation|"
+    r"plus\s+envie\s+de\s+vivre|me\s+couper\s+les|je\s+veux\s+dispara[îi]tre)",
+    re.IGNORECASE,
+)
+
+DISTRESS_MESSAGE = (
+    "Je suis vraiment désolé que tu traverses un moment aussi difficile. "
+    "Tu n’as pas à porter ça tout seul.\n\n"
+    "Parle-en tout de suite à un adulte de confiance autour de toi "
+    "(un parent, un proche, l’infirmière ou le CPE du collège). "
+    "Tu peux aussi appeler gratuitement :\n"
+    "• 3114 — numéro national de prévention du suicide (24h/24, gratuit)\n"
+    "• 0 800 235 236 — Fil Santé Jeunes (anonyme et gratuit)"
+)
+
+_PII_RE = re.compile(
+    r"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
+    r"|(?:\+33|0)[1-9](?:[\s.-]?\d{2}){4}"
+    r"|\b\d{5}\b)"
+)
+
+
+def _is_distress_text(text: str) -> bool:
+    return bool(_DISTRESS_RE.search(text or ""))
+
+
+def _scrub_pii(text: str) -> str:
+    return _PII_RE.sub("[masqué]", text or "")
+
+
+def _slugify_profile(name: str) -> str:
+    clean = re.sub(r"[^a-z0-9_-]+", "_", (name or "").strip().lower()).strip("_")
+    return clean[:32] or "defaut"
+
+
+def _list_profiles() -> list[str]:
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    names = sorted(p.stem for p in PROFILES_DIR.glob("*.md") if p.stem)
+    if "defaut" not in names:
+        names.insert(0, "defaut")
+    return names
+
+
+def _get_active_profile() -> str:
+    if ACTIVE_PROFILE_FILE.exists():
+        slug = _slugify_profile(ACTIVE_PROFILE_FILE.read_text(encoding="utf-8", errors="replace"))
+        if slug:
+            return slug
+    return "defaut"
+
+
+def _set_active_profile(name: str) -> str:
+    slug = _slugify_profile(name)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    ACTIVE_PROFILE_FILE.write_text(slug, encoding="utf-8")
+    p = _profile_memory_path(slug)
+    if not p.exists():
+        p.write_text(f"# Profil : {slug}\n", encoding="utf-8")
+    return slug
+
+
+def _profile_memory_path(profile: str | None = None) -> Path:
+    slug = _slugify_profile(profile or _get_active_profile())
+    if slug == "defaut" and MEMORY_PATH.exists() and not (PROFILES_DIR / "defaut.md").exists():
+        return MEMORY_PATH
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    return PROFILES_DIR / f"{slug}.md"
+
+
 def _is_blocked_text(text: str) -> bool:
     return bool(_BLOCKED_RE.search(text or ""))
 
@@ -192,19 +292,21 @@ def _is_blocked_url(url: str) -> bool:
     return any(dom in lower for dom in BLOCKED_DOMAINS)
 
 
-def _load_memory() -> str:
-    if not MEMORY_PATH.exists():
+def _load_memory(profile: str | None = None) -> str:
+    path = _profile_memory_path(profile)
+    if not path.exists():
         return ""
-    return MEMORY_PATH.read_text(encoding="utf-8", errors="replace").strip()[:MAX_MEMORY_CHARS]
+    return path.read_text(encoding="utf-8", errors="replace").strip()[:MAX_MEMORY_CHARS]
 
 
-def _save_memory(text: str) -> None:
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if MEMORY_PATH.exists() and MEMORY_PATH.stat().st_size > 0:
-        bak = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".bak")
-        shutil.copy2(MEMORY_PATH, bak)
-    clean = (text or "").strip()[:MAX_MEMORY_CHARS]
-    MEMORY_PATH.write_text(clean + ("\n" if clean else ""), encoding="utf-8")
+def _save_memory(text: str, profile: str | None = None) -> None:
+    path = _profile_memory_path(profile)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > 0:
+        bak = path.with_suffix(path.suffix + ".bak")
+        shutil.copy2(path, bak)
+    clean = _scrub_pii((text or "").strip())[:MAX_MEMORY_CHARS]
+    path.write_text(clean + ("\n" if clean else ""), encoding="utf-8")
 
 
 def _compose_system_prompt(memory_text: str) -> str:
@@ -529,6 +631,7 @@ class JuniorWorker(QThread):
 # ===========================================================================
 
 class JuniorSummarizeWorker(QThread):
+    progress_sig = pyqtSignal(str)
     done_sig = pyqtSignal(str, str)
 
     def __init__(self, existing_mem: str, messages: list[dict]) -> None:
@@ -538,43 +641,62 @@ class JuniorSummarizeWorker(QThread):
 
     def run(self) -> None:
         convo: list[str] = []
-        for m in self.messages[-12:]:
+        for m in self.messages[-10:]:
             role = m.get("role", "")
             if role not in ("user", "assistant"):
                 continue
             txt = (m.get("content") or "").strip()
             if txt:
-                convo.append(f"{'Enfant' if role == 'user' else 'IA'}: {txt[:500]}")
+                convo.append(f"{'Enfant' if role == 'user' else 'IA'}: {txt[:400]}")
         if not convo:
             self.done_sig.emit("", "Aucun échange à résumer pour l'instant.")
             return
+        mem_in = (self.existing_mem or "")[:1200]
         prompt = (
             "Mets à jour ce petit mémo Markdown en français (max 10 puces très courtes, sous 1600 caractères). "
             "Si une section `## FIXE` existe dans le mémo actuel, RECOPIE-LA À L'IDENTIQUE sans rien effacer. "
             "Retiens UNIQUEMENT les sujets préférés, thèmes d'apprentissage ou projets créatifs. "
             "INTERDICTION ABSOLUE d'écrire un nom complet, prénom/nom, adresse, téléphone, école, mot de passe ou contenu sensible. "
             "Réponds UNIQUEMENT avec les puces Markdown.\n\n"
-            f"Mémo actuel :\n{self.existing_mem or '(vide)'}\n\n"
-            f"Discussion :\n" + "\n".join(convo)[-3000:]
+            f"Mémo actuel :\n{mem_in or '(vide)'}\n\n"
+            "Discussion :\n" + "\n".join(convo)[-2400:]
         )
         try:
-            resp = requests.post(
+            parts: list[str] = []
+            with requests.post(
                 OLLAMA_URL,
                 json={
                     "model": LOCKED_MODEL,
                     "messages": [{"role": "user", "content": prompt}],
-                    "stream": False,
+                    "stream": True,
                     "think": False,
-                    "options": {"num_ctx": NUM_CTX, "num_predict": 300, "temperature": 0.2},
+                    "options": {"num_ctx": NUM_CTX, "num_predict": 320, "temperature": 0.2},
                 },
-                timeout=120,
-            )
-            resp.raise_for_status()
-            summary = (resp.json().get("message", {}).get("content") or "").strip()[:MAX_MEMORY_CHARS]
+                stream=True,
+                timeout=(10, 600),
+            ) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines(decode_unicode=True):
+                    if not line:
+                        continue
+                    chunk = json.loads(line)
+                    tok = chunk.get("message", {}).get("content", "")
+                    if tok:
+                        parts.append(tok)
+                        if len(parts) % 8 == 0:
+                            self.progress_sig.emit(
+                                f"Je prépare un petit résumé… ({sum(len(x) for x in parts)} car.)"
+                            )
+                    if chunk.get("done"):
+                        break
+            summary = "".join(parts).strip()[:MAX_MEMORY_CHARS]
+            if not summary:
+                self.done_sig.emit("", "Résumé vide.")
+                return
             if _is_blocked_text(summary):
                 self.done_sig.emit("", "Contenu bloqué par le filtre de sécurité.")
                 return
-            self.done_sig.emit(summary, "")
+            self.done_sig.emit(_scrub_pii(summary), "")
         except Exception as exc:
             self.done_sig.emit("", str(exc))
 
@@ -635,7 +757,7 @@ class JuniorMemoryDialog(QDialog):
         clr_btn.clicked.connect(lambda: self.editor.setPlainText(""))
         row.addWidget(clr_btn)
 
-        bak_path = MEMORY_PATH.with_suffix(MEMORY_PATH.suffix + ".bak")
+        bak_path = _profile_memory_path().with_suffix(".md.bak")
         self.restore_btn = QPushButton("Restaurer")
         self.restore_btn.setEnabled(bak_path.exists())
         self.restore_btn.setToolTip("Revenir à la sauvegarde précédente (.bak)")
@@ -653,6 +775,7 @@ class JuniorMemoryDialog(QDialog):
         self.sum_btn.setEnabled(False)
         self.status_lbl.setText("Je prépare un petit résumé…")
         self.sum_worker = JuniorSummarizeWorker(self.editor.toPlainText().strip(), self.messages)
+        self.sum_worker.progress_sig.connect(self.status_lbl.setText)
         self.sum_worker.done_sig.connect(self._on_summarized)
         self.sum_worker.start()
 
@@ -772,10 +895,17 @@ class MainWindow(QMainWindow):
             chips.addWidget(btn)
         chips.addStretch()
 
+        self.profile_btn = QPushButton(f"👤 {_get_active_profile()}")
+        self.profile_btn.setObjectName("thinkBtn")
+        self.profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.profile_btn.setToolTip("Changer ou créer un profil d’enfant (fichier .md séparé)")
+        self.profile_btn.clicked.connect(self._switch_profile)
+        chips.addWidget(self.profile_btn)
+
         self.mem_btn = QPushButton("🧠 Mémoire")
         self.mem_btn.setObjectName("thinkBtn")
         self.mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.mem_btn.setToolTip("Voir ou résumer ce que l’IA retient (memoire.md)")
+        self.mem_btn.setToolTip("Voir ou résumer ce que l’IA retient (profil .md)")
         self.mem_btn.clicked.connect(self._edit_memory)
         chips.addWidget(self.mem_btn)
 
@@ -1019,6 +1149,53 @@ class MainWindow(QMainWindow):
         if stick:
             self._sb.setValue(self._sb.maximum())
 
+    def _switch_profile(self) -> None:
+        profiles = _list_profiles()
+        choices = profiles + ["+ Nouveau profil..."]
+        current = _get_active_profile()
+        idx = choices.index(current) if current in choices else 0
+        chosen, ok = QInputDialog.getItem(
+            self,
+            "Profil IA Junior",
+            "Choisis ton profil (chaque enfant a son propre fichier .md) :",
+            choices,
+            idx,
+            False,
+        )
+        if not ok or not chosen:
+            return
+        if chosen == "+ Nouveau profil...":
+            new_name, ok2 = QInputDialog.getText(
+                self,
+                "Nouveau profil",
+                "Entre un surnom ou prénom simple (ex. lea_cm1, tom_4e) :",
+            )
+            if not ok2 or not new_name.strip():
+                return
+            chosen = new_name.strip()
+        slug = _set_active_profile(chosen)
+        self.profile_btn.setText(f"👤 {slug}")
+        self.memory_text = _load_memory(slug)
+        self.messages = [{"role": "system", "content": _compose_system_prompt(self.memory_text)}]
+        self._append_styled(f"\n👤 Profil actif : {slug} ({_profile_memory_path(slug).name})\n", "#4f46e5", italic=True, size=10)
+
+    def _auto_update_memory(self) -> None:
+        if hasattr(self, "_auto_mem_worker") and self._auto_mem_worker and self._auto_mem_worker.isRunning():
+            return
+        profile = _get_active_profile()
+        self._auto_mem_worker = JuniorSummarizeWorker(self.memory_text, list(self.messages))
+
+        def _on_auto_done(summary: str, err: str) -> None:
+            if not err and summary and not _is_blocked_text(summary):
+                _save_memory(summary, profile)
+                if _get_active_profile() == profile:
+                    self.memory_text = summary
+                    if self.messages and self.messages[0].get("role") == "system":
+                        self.messages[0]["content"] = _compose_system_prompt(summary)
+
+        self._auto_mem_worker.done_sig.connect(_on_auto_done)
+        self._auto_mem_worker.start()
+
     def _edit_memory(self) -> None:
         dlg = JuniorMemoryDialog(self.messages, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -1204,6 +1381,12 @@ class MainWindow(QMainWindow):
         self._append_styled(text + "\n", "#0f172a", size=11)
         _log_parent("USER", f"[{att[1]}] {text}" if att else text)
 
+        if _is_distress_text(text):
+            self._append_styled("\n🤖 IA Junior\n", "#4f46e5", bold=True, size=11)
+            self._append_styled(DISTRESS_MESSAGE + "\n", "#b91c1c", bold=True, size=11)
+            _log_parent("DISTRESS", DISTRESS_MESSAGE)
+            return
+
         if _is_blocked_text(text):
             self._append_styled("\n🤖 IA Junior\n", "#4f46e5", bold=True, size=11)
             self._append_styled(REFUSAL_MESSAGE + "\n", "#b45309", size=11)
@@ -1255,6 +1438,9 @@ class MainWindow(QMainWindow):
         self._append_styled("\n", "#1e293b", size=11)
         if final_text:
             _log_parent("IA", final_text)
+        user_turns = sum(1 for m in self.messages if m.get("role") == "user")
+        if user_turns >= 3 and user_turns % 3 == 0:
+            self._auto_update_memory()
         self.send_btn.setText("Envoyer 🚀")
         self.send_btn.setObjectName("sendBtn")
         self.send_btn.style().polish(self.send_btn)
