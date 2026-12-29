@@ -1,0 +1,98 @@
+name: Build & Release IA Junior (Win / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: IA-Junior-Windows
+          - os: macos-latest
+            artifact: IA-Junior-macOS
+          - os: ubuntu-latest
+            artifact: IA-Junior-Linux
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        working-directory: ia-junior
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Build executable (Windows)
+        if: matrix.os == 'windows-latest'
+        working-directory: ia-junior
+        run: |
+          pyinstaller --noconfirm --windowed --onefile --name IA-Junior --add-data "ia_junior_icon.png;." ia_junior.py
+
+      - name: Build executable (macOS)
+        if: matrix.os == 'macos-latest'
+        working-directory: ia-junior
+        run: |
+          pyinstaller --noconfirm --windowed --name IA-Junior --add-data "ia_junior_icon.png:." ia_junior.py
+          hdiutil create -volname "IA Junior" -srcfolder dist/IA-Junior.app -ov -format UDZO dist/IA-Junior.dmg
+
+      - name: Build executable (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: ia-junior
+        run: |
+          pyinstaller --noconfirm --onefile --name IA-Junior-Linux --add-data "ia_junior_icon.png:." ia_junior.py
+
+      - name: Upload build artifact (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ia-junior/dist/IA-Junior.exe
+
+      - name: Upload build artifact (macOS)
+        if: matrix.os == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ia-junior/dist/IA-Junior.dmg
+
+      - name: Upload build artifact (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ia-junior/dist/IA-Junior-Linux
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/IA-Junior-Windows/IA-Junior.exe
+            artifacts/IA-Junior-macOS/IA-Junior.dmg
+            artifacts/IA-Junior-Linux/IA-Junior-Linux
