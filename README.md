@@ -1,5 +1,9 @@
 # Local AI Apps (Ollama + PyQt6)
 
+
+
+🌐 Site en ligne : https://matthiasmaj.github.io/IA-Local/
+
 Deux applications de bureau natives sous Linux / Ubuntu utilisant **Ollama** en local (100 % hors ligne pour les modèles, zéro compte, zéro abonnement) :
 
 1. **`cogitator-mk4/`** — Interface inspirée des *Cogitators* Warhammer 40K (cadre acier & laiton riveté, écran CRT vert phosphore avec entrelacement, sceau de pureté animé par physique pendulaire, colonne `AUSPEX` rétractable avec vraies données système).
